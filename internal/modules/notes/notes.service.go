@@ -10,10 +10,16 @@ import (
 	"time"
 
 	"my-note-be/internal/modules/labels"
+	"my-note-be/internal/prosemirror"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+)
+
+var (
+	ErrInvalidContentJSON  = errors.New("contentJson must be a prosemirror doc")
+	ErrContentJSONRequired = errors.New("this note uses a newer format, please refresh first")
 )
 
 var headingRe = regexp.MustCompile(`(?i)<h[1-3][^>]*>(.*?)</h[1-3]>`)
@@ -190,13 +196,24 @@ func (s *Service) FindOne(id string, userID uuid.UUID) (*Note, error) {
 
 func (s *Service) Create(userID uuid.UUID, in CreateNoteInput) (*Note, error) {
 	note := Note{
-		ID:       in.ID,
-		UserID:   userID,
-		Content:  in.Content,
-		Title:    extractTitle(in.Content),
-		FolderID: in.FolderID,
+		ID:             in.ID,
+		UserID:         userID,
+		Content:        in.Content,
+		Title:          extractTitle(in.Content),
+		ContentVersion: 1,
+		FolderID:       in.FolderID,
 		// note: negative epoch ms so new notes sort first (position ASC), matching the backfill in migration 23
 		Position: -float64(time.Now().UnixMilli()),
+	}
+
+	if len(in.ContentJSON) > 0 {
+		doc, err := prosemirror.Parse(in.ContentJSON)
+		if err != nil {
+			return nil, ErrInvalidContentJSON
+		}
+		note.ContentJSON = in.ContentJSON
+		note.ContentVersion = 2
+		note.Title = doc.FirstHeading()
 	}
 
 	if in.ParentID != nil {
@@ -303,6 +320,19 @@ func (s *Service) Save(id string, userID uuid.UUID, in SaveNoteInput) (*Note, er
 			"title":     extractTitle(in.Content),
 			"text":      tagRe.ReplaceAllString(in.Preview, ""),
 			"folder_id": folderID,
+		}
+		switch {
+		case len(in.ContentJSON) > 0:
+			doc, err := prosemirror.Parse(in.ContentJSON)
+			if err != nil {
+				return ErrInvalidContentJSON
+			}
+			noteUpdates["content_json"] = string(in.ContentJSON)
+			noteUpdates["content_version"] = 2
+			noteUpdates["title"] = doc.FirstHeading()
+		case existing.ContentVersion >= 2:
+			// tab lama yang hanya mengirim HTML akan menimpa JSON dan meratakan nested todo
+			return ErrContentJSONRequired
 		}
 		if in.Pinned != nil {
 			noteUpdates["pinned"] = *in.Pinned

@@ -225,7 +225,7 @@ func (h *Handler) Create(c *gin.Context) {
 
 	note, err := h.service.Create(uid, in)
 	if err != nil {
-		if errors.Is(err, ErrInvalidParent) {
+		if errors.Is(err, ErrInvalidParent) || errors.Is(err, ErrInvalidContentJSON) {
 			response.Error(c, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -271,6 +271,14 @@ func (h *Handler) Remove(c *gin.Context) {
 }
 
 func respondLookupError(c *gin.Context, err error) {
+	if errors.Is(err, ErrContentJSONRequired) {
+		response.Error(c, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, ErrInvalidContentJSON) {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Error(c, http.StatusNotFound, "note not found")
 		return

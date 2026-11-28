@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"encoding/json"
 	"time"
 
 	"my-note-be/internal/modules/folders"
@@ -98,22 +99,24 @@ type NoteRefResponse struct {
 }
 
 type NoteDetailResponse struct {
-	ID         string                 `json:"id"`
-	ParentID   *string                `json:"parentId"`
-	Parent     *NoteRefResponse       `json:"parent"`
-	Children   []NoteListItemResponse `json:"children"`
-	Title      string                 `json:"title"`
-	Content    string                 `json:"content"`
-	FolderID   *uuid.UUID             `json:"folderId"`
-	Folder     *FolderResponse        `json:"folder"`
-	Todos      []TodoResponse         `json:"todos"`
-	Labels     []LabelResponse        `json:"labels"`
-	Pinned     bool                   `json:"pinned"`
-	Secret     bool                   `json:"secret"`
-	Archived   bool                   `json:"archived"`
-	CoverStyle string                 `json:"coverStyle"`
-	CreatedAt  time.Time              `json:"createdAt"`
-	UpdatedAt  time.Time              `json:"updatedAt"`
+	ID             string                 `json:"id"`
+	ParentID       *string                `json:"parentId"`
+	Parent         *NoteRefResponse       `json:"parent"`
+	Children       []NoteListItemResponse `json:"children"`
+	Title          string                 `json:"title"`
+	Content        string                 `json:"content"`
+	ContentJSON    json.RawMessage        `json:"contentJson"`
+	ContentVersion int                    `json:"contentVersion"`
+	FolderID       *uuid.UUID             `json:"folderId"`
+	Folder         *FolderResponse        `json:"folder"`
+	Todos          []TodoResponse         `json:"todos"`
+	Labels         []LabelResponse        `json:"labels"`
+	Pinned         bool                   `json:"pinned"`
+	Secret         bool                   `json:"secret"`
+	Archived       bool                   `json:"archived"`
+	CoverStyle     string                 `json:"coverStyle"`
+	CreatedAt      time.Time              `json:"createdAt"`
+	UpdatedAt      time.Time              `json:"updatedAt"`
 }
 
 type TodoResponse struct {
@@ -139,22 +142,24 @@ func ToDetailResponse(n Note) NoteDetailResponse {
 		parent = &NoteRefResponse{ID: n.Parent.ID, Title: n.Parent.Title}
 	}
 	return NoteDetailResponse{
-		ID:         n.ID,
-		ParentID:   n.ParentID,
-		Parent:     parent,
-		Children:   ToListItemResponses(n.Children),
-		Title:      n.Title,
-		Content:    n.Content,
-		FolderID:   n.FolderID,
-		Folder:     toFolderResponse(n.Folder),
-		Todos:      todos,
-		Labels:     lbls,
-		Pinned:     n.Pinned,
-		Secret:     n.Secret,
-		Archived:   n.Archived,
-		CoverStyle: n.CoverStyle,
-		CreatedAt:  n.CreatedAt,
-		UpdatedAt:  n.UpdatedAt,
+		ID:             n.ID,
+		ParentID:       n.ParentID,
+		Parent:         parent,
+		Children:       ToListItemResponses(n.Children),
+		Title:          n.Title,
+		Content:        n.Content,
+		ContentJSON:    n.ContentJSON,
+		ContentVersion: n.ContentVersion,
+		FolderID:       n.FolderID,
+		Folder:         toFolderResponse(n.Folder),
+		Todos:          todos,
+		Labels:         lbls,
+		Pinned:         n.Pinned,
+		Secret:         n.Secret,
+		Archived:       n.Archived,
+		CoverStyle:     n.CoverStyle,
+		CreatedAt:      n.CreatedAt,
+		UpdatedAt:      n.UpdatedAt,
 	}
 }
 

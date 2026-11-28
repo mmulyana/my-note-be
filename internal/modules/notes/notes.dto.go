@@ -7,28 +7,30 @@ import (
 )
 
 type CreateNoteInput struct {
-	ID             string         `json:"id" binding:"required"`
-	Content        string         `json:"content"`
-	TodoDiff       TodoDiff       `json:"todoDiff"`
-	LinkDiff       LinkDiff       `json:"linkDiff"`
-	AttachmentDiff AttachmentDiff `json:"attachmentDiff"`
-	Labels         []string       `json:"labels"`
-	FolderID       *uuid.UUID     `json:"folderId"`
-	ParentID       *string        `json:"parentId"`
+	ID             string          `json:"id" binding:"required"`
+	Content        string          `json:"content"`
+	ContentJSON    json.RawMessage `json:"contentJson"`
+	TodoDiff       TodoDiff        `json:"todoDiff"`
+	LinkDiff       LinkDiff        `json:"linkDiff"`
+	AttachmentDiff AttachmentDiff  `json:"attachmentDiff"`
+	Labels         []string        `json:"labels"`
+	FolderID       *uuid.UUID      `json:"folderId"`
+	ParentID       *string         `json:"parentId"`
 }
 
 type SaveNoteInput struct {
-	Content        string         `json:"content" binding:"required"`
-	Preview        string         `json:"preview"`
-	TodoDiff       TodoDiff       `json:"todoDiff"`
-	LinkDiff       LinkDiff       `json:"linkDiff"`
-	AttachmentDiff AttachmentDiff `json:"attachmentDiff"`
-	Labels         []string       `json:"labels"`
-	FolderID       *uuid.UUID     `json:"folderId"`
-	Pinned         *bool          `json:"pinned"`
-	Archived       *bool          `json:"archived"`
-	Secret         *bool          `json:"secret"`
-	CoverStyle     *string        `json:"coverStyle"`
+	Content        string          `json:"content" binding:"required"`
+	ContentJSON    json.RawMessage `json:"contentJson"`
+	Preview        string          `json:"preview"`
+	TodoDiff       TodoDiff        `json:"todoDiff"`
+	LinkDiff       LinkDiff        `json:"linkDiff"`
+	AttachmentDiff AttachmentDiff  `json:"attachmentDiff"`
+	Labels         []string        `json:"labels"`
+	FolderID       *uuid.UUID      `json:"folderId"`
+	Pinned         *bool           `json:"pinned"`
+	Archived       *bool           `json:"archived"`
+	Secret         *bool           `json:"secret"`
+	CoverStyle     *string         `json:"coverStyle"`
 }
 
 type CountsResponse struct {

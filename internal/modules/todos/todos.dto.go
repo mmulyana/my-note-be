@@ -28,6 +28,8 @@ type TodoUpdateInput struct {
 type TodoResponse struct {
 	ID        string    `json:"id"`
 	NoteID    string    `json:"noteId"`
+	ParentID  *string   `json:"parentId"`
+	Position  int       `json:"position"`
 	Text      string    `json:"text"`
 	Checked   bool      `json:"checked"`
 	Deadline  *string   `json:"deadline"`

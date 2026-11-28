@@ -121,6 +121,8 @@ type NoteDetailResponse struct {
 
 type TodoResponse struct {
 	ID       string       `json:"id"`
+	ParentID *string      `json:"parentId"`
+	Position int          `json:"position"`
 	Checked  bool         `json:"checked"`
 	Text     string       `json:"text"`
 	Deadline *string      `json:"deadline"`
@@ -170,6 +172,8 @@ func toTodoResponse(t Todo) TodoResponse {
 	}
 	res := TodoResponse{
 		ID:       t.ID,
+		ParentID: t.ParentID,
+		Position: t.Position,
 		Checked:  t.Checked,
 		Text:     t.Text,
 		Priority: priority,

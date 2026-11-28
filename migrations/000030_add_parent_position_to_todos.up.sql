@@ -1,0 +1,3 @@
+ALTER TABLE todos ADD COLUMN parent_id text NULL REFERENCES todos(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE todos ADD COLUMN position integer NOT NULL DEFAULT 0;
+CREATE INDEX todos_parent_idx ON todos (parent_id) WHERE parent_id IS NOT NULL;

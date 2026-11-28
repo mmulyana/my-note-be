@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"my-note-be/internal/modules/labels"
+	"my-note-be/internal/modules/todos"
 	"my-note-be/internal/prosemirror"
 
 	"github.com/google/uuid"
@@ -35,7 +36,9 @@ func NewService(db *gorm.DB) *Service {
 
 func orderTodosByContent(db *gorm.DB) *gorm.DB {
 	return db.
-		Order(`NULLIF(strpos((SELECT content FROM notes WHERE notes.id = todos.note_id), 'data-id="' || todos.id || '"'), 0) ASC NULLS LAST`).
+		// note v2: HTML-nya bisa stale setelah edit dari halaman Todos, jadi urutan diambil dari position
+		Order(`CASE WHEN (SELECT content_version FROM notes WHERE notes.id = todos.note_id) >= 2 THEN todos.position
+			ELSE NULLIF(strpos((SELECT content FROM notes WHERE notes.id = todos.note_id), 'data-id="' || todos.id || '"'), 0) END ASC NULLS LAST`).
 		Order("todos.created_at ASC").
 		Order("todos.id ASC")
 }
@@ -206,8 +209,10 @@ func (s *Service) Create(userID uuid.UUID, in CreateNoteInput) (*Note, error) {
 		Position: -float64(time.Now().UnixMilli()),
 	}
 
+	var doc *prosemirror.Node
 	if len(in.ContentJSON) > 0 {
-		doc, err := prosemirror.Parse(in.ContentJSON)
+		var err error
+		doc, err = prosemirror.Parse(in.ContentJSON)
 		if err != nil {
 			return nil, ErrInvalidContentJSON
 		}
@@ -236,46 +241,8 @@ func (s *Service) Create(userID uuid.UUID, in CreateNoteInput) (*Note, error) {
 			return err
 		}
 
-		diff := in.TodoDiff
-
-		if len(diff.Removed) > 0 {
-			if err := tx.Where("id IN ? AND note_id = ?", diff.Removed, note.ID).Delete(&Todo{}).Error; err != nil {
-				return err
-			}
-		}
-
-		for _, a := range diff.Added {
-			p := a.Priority
-			if p == "" {
-				p = PriorityNone
-			}
-			todo := Todo{
-				ID:       a.ID,
-				NoteID:   note.ID,
-				Text:     a.Text,
-				Checked:  a.Checked,
-				Deadline: parseDate(a.Deadline),
-				Today:    parseDate(a.Today),
-				Priority: p,
-				Tags:     json.RawMessage(`[]`),
-			}
-			if err := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"text", "checked", "deadline", "today", "priority", "updated_at"}),
-			}).Create(&todo).Error; err != nil {
-				return err
-			}
-		}
-
-		for _, u := range diff.Updated {
-			fields := buildUpdateMap(u.Fields)
-			if len(fields) == 0 {
-				continue
-			}
-			fields["updated_at"] = gorm.Expr("now()")
-			if err := tx.Model(&Todo{}).Where("id = ? AND note_id = ?", u.ID, note.ID).Updates(fields).Error; err != nil {
-				return err
-			}
+		if err := applyTodoDiff(tx, note.ID, in.TodoDiff, doc); err != nil {
+			return err
 		}
 
 		if err := applyLinkDiff(tx, note.ID, in.LinkDiff); err != nil {
@@ -321,9 +288,11 @@ func (s *Service) Save(id string, userID uuid.UUID, in SaveNoteInput) (*Note, er
 			"text":      tagRe.ReplaceAllString(in.Preview, ""),
 			"folder_id": folderID,
 		}
+		var doc *prosemirror.Node
 		switch {
 		case len(in.ContentJSON) > 0:
-			doc, err := prosemirror.Parse(in.ContentJSON)
+			var err error
+			doc, err = prosemirror.Parse(in.ContentJSON)
 			if err != nil {
 				return ErrInvalidContentJSON
 			}
@@ -368,46 +337,8 @@ func (s *Service) Save(id string, userID uuid.UUID, in SaveNoteInput) (*Note, er
 			return err
 		}
 
-		diff := in.TodoDiff
-
-		if len(diff.Removed) > 0 {
-			if err := tx.Where("id IN ? AND note_id = ?", diff.Removed, id).Delete(&Todo{}).Error; err != nil {
-				return err
-			}
-		}
-
-		for _, a := range diff.Added {
-			p := a.Priority
-			if p == "" {
-				p = PriorityNone
-			}
-			todo := Todo{
-				ID:       a.ID,
-				NoteID:   id,
-				Text:     a.Text,
-				Checked:  a.Checked,
-				Deadline: parseDate(a.Deadline),
-				Today:    parseDate(a.Today),
-				Priority: p,
-				Tags:     json.RawMessage(`[]`),
-			}
-			if err := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"text", "checked", "deadline", "today", "priority", "updated_at"}),
-			}).Create(&todo).Error; err != nil {
-				return err
-			}
-		}
-
-		for _, u := range diff.Updated {
-			fields := buildUpdateMap(u.Fields)
-			if len(fields) == 0 {
-				continue
-			}
-			fields["updated_at"] = gorm.Expr("now()")
-			if err := tx.Model(&Todo{}).Where("id = ? AND note_id = ?", u.ID, id).Updates(fields).Error; err != nil {
-				return err
-			}
+		if err := applyTodoDiff(tx, id, in.TodoDiff, doc); err != nil {
+			return err
 		}
 
 		if err := applyLinkDiff(tx, id, in.LinkDiff); err != nil {
@@ -446,6 +377,57 @@ func (s *Service) Remove(id string, userID uuid.UUID) error {
 		}
 		return labels.DeleteUnused(tx, userID, labelIDs)
 	})
+}
+
+// Placement disinkronkan sebelum hapus: parent_id ON DELETE CASCADE akan ikut menghapus child yang masih ada di JSON
+// kalau parent-nya dihapus dalam save yang sama.
+func applyTodoDiff(tx *gorm.DB, noteID string, diff TodoDiff, doc *prosemirror.Node) error {
+	for _, a := range diff.Added {
+		p := a.Priority
+		if p == "" {
+			p = PriorityNone
+		}
+		todo := Todo{
+			ID:       a.ID,
+			NoteID:   noteID,
+			Text:     a.Text,
+			Checked:  a.Checked,
+			Deadline: parseDate(a.Deadline),
+			Today:    parseDate(a.Today),
+			Priority: p,
+			Tags:     json.RawMessage(`[]`),
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"text", "checked", "deadline", "today", "priority", "updated_at"}),
+		}).Create(&todo).Error; err != nil {
+			return err
+		}
+	}
+
+	for _, u := range diff.Updated {
+		fields := buildUpdateMap(u.Fields)
+		if len(fields) == 0 {
+			continue
+		}
+		fields["updated_at"] = gorm.Expr("now()")
+		if err := tx.Model(&Todo{}).Where("id = ? AND note_id = ?", u.ID, noteID).Updates(fields).Error; err != nil {
+			return err
+		}
+	}
+
+	if doc != nil {
+		if err := todos.SyncPlacement(tx, noteID, doc); err != nil {
+			return err
+		}
+	}
+
+	if len(diff.Removed) > 0 {
+		if err := tx.Where("id IN ? AND note_id = ?", diff.Removed, noteID).Delete(&Todo{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // note: nil names = request did not carry labels, leave the note's labels untouched; empty = clear them all

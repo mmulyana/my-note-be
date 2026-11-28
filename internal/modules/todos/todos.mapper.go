@@ -8,6 +8,8 @@ func ToResponse(t Todo) TodoResponse {
 	res := TodoResponse{
 		ID:        t.ID,
 		NoteID:    t.NoteID,
+		ParentID:  t.ParentID,
+		Position:  t.Position,
 		Text:      t.Text,
 		Checked:   t.Checked,
 		Priority:  priority,

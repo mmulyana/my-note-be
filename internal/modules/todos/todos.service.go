@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"time"
 
+	"my-note-be/internal/prosemirror"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -97,22 +99,39 @@ func (s *Service) Create(userID uuid.UUID, in TodoInput) (*Todo, error) {
 			return err
 		}
 
-		var row struct {
-			Content string
-			Preview string
-		}
-		if err := tx.Table("notes").Select("content, preview").Where("id = ?", in.NoteID).Scan(&row).Error; err != nil {
+		row, err := loadNoteContent(tx, in.NoteID)
+		if err != nil {
 			return err
 		}
 
 		liHTML := buildTodoLi(t.ID, in.Text, in.Checked, in.Deadline, p)
-
-		return tx.Table("notes").Where("id = ?", in.NoteID).Updates(map[string]any{
-			"content":    insertTodoLi(row.Content, in.LastTodoID, liHTML),
+		noteUpdates := map[string]any{
 			"preview":    insertTodoLi(row.Preview, in.LastTodoID, liHTML),
 			"todo_total": gorm.Expr("(SELECT COUNT(*) FROM todos WHERE note_id = ?)", in.NoteID),
 			"todo_done":  gorm.Expr("(SELECT COUNT(*) FROM todos WHERE note_id = ? AND checked = true)", in.NoteID),
-		}).Error
+		}
+
+		if row.isV2() {
+			doc, err := prosemirror.Parse(row.ContentJSON)
+			if err != nil {
+				return err
+			}
+			afterID := ""
+			if in.LastTodoID != nil {
+				afterID = *in.LastTodoID
+			}
+			doc.InsertTask(afterID, prosemirror.NewTask(t.ID, in.Text, in.Checked, in.Deadline, in.Today, priorityAttr(p)))
+			if err := writeContentJSON(noteUpdates, doc); err != nil {
+				return err
+			}
+			if err := tx.Table("notes").Where("id = ?", in.NoteID).Updates(noteUpdates).Error; err != nil {
+				return err
+			}
+			return SyncPlacement(tx, in.NoteID, doc)
+		}
+
+		noteUpdates["content"] = insertTodoLi(row.Content, in.LastTodoID, liHTML)
+		return tx.Table("notes").Where("id = ?", in.NoteID).Updates(noteUpdates).Error
 	})
 	if err != nil {
 		return nil, err
@@ -207,27 +226,55 @@ func (s *Service) Update(id string, userID uuid.UUID, in TodoUpdateInput) (*Todo
 			return err
 		}
 
+		row, err := loadNoteContent(tx, t.NoteID)
+		if err != nil {
+			return err
+		}
+
+		noteUpdates := map[string]any{}
 		if in.Text != nil || in.Checked != nil {
-			var row struct {
-				Content string
-				Preview string
-			}
-			if err := tx.Table("notes").Select("content, preview").Where("id = ?", t.NoteID).Scan(&row).Error; err != nil {
+			noteUpdates["preview"] = patchNoteContent(row.Preview, id, in.Checked, in.Text)
+		}
+		if in.Checked != nil {
+			noteUpdates["todo_done"] = gorm.Expr(
+				"(SELECT COUNT(*) FROM todos WHERE note_id = ? AND checked = true)", t.NoteID,
+			)
+		}
+
+		if row.isV2() {
+			doc, err := prosemirror.Parse(row.ContentJSON)
+			if err != nil {
 				return err
 			}
-
-			noteUpdates := map[string]any{
-				"content": patchNoteContent(row.Content, id, in.Checked, in.Text),
-				"preview": patchNoteContent(row.Preview, id, in.Checked, in.Text),
+			// semua field ikut ditulis ke JSON: editor menyimpan ulang dari JSON, jadi field yang terlewat akan dikembalikan ke nilai lama
+			if node := doc.FindTask(id); node != nil {
+				if in.Checked != nil {
+					node.SetAttr("checked", *in.Checked)
+				}
+				if in.Text != nil {
+					node.SetTaskText(*in.Text)
+				}
+				if in.Deadline.Present {
+					node.SetAttr("deadline", nullableDate(in.Deadline.Value))
+				}
+				if in.Today.Present {
+					node.SetAttr("today", nullableDate(in.Today.Value))
+				}
+				if in.Priority != nil {
+					node.SetAttr("priority", priorityAttr(*in.Priority))
+				}
+				if err := writeContentJSON(noteUpdates, doc); err != nil {
+					return err
+				}
 			}
-			if in.Checked != nil {
-				noteUpdates["todo_done"] = gorm.Expr(
-					"(SELECT COUNT(*) FROM todos WHERE note_id = ? AND checked = true)", t.NoteID,
-				)
-			}
-			return tx.Table("notes").Where("id = ?", t.NoteID).Updates(noteUpdates).Error
+		} else if in.Text != nil || in.Checked != nil {
+			noteUpdates["content"] = patchNoteContent(row.Content, id, in.Checked, in.Text)
 		}
-		return nil
+
+		if len(noteUpdates) == 0 {
+			return nil
+		}
+		return tx.Table("notes").Where("id = ?", t.NoteID).Updates(noteUpdates).Error
 	})
 	if err != nil {
 		return nil, err
@@ -279,7 +326,27 @@ func (s *Service) Remove(id string, userID uuid.UUID) error {
 	}
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		res := tx.Where("id = ?", id).Delete(&Todo{})
+		row, err := loadNoteContent(tx, t.NoteID)
+		if err != nil {
+			return err
+		}
+
+		noteUpdates := map[string]any{}
+		removed := []string{id}
+		if row.isV2() {
+			doc, err := prosemirror.Parse(row.ContentJSON)
+			if err != nil {
+				return err
+			}
+			if ids := doc.RemoveTask(id); len(ids) > 0 {
+				removed = ids
+				if err := writeContentJSON(noteUpdates, doc); err != nil {
+					return err
+				}
+			}
+		}
+
+		res := tx.Where("id IN ? AND note_id = ?", removed, t.NoteID).Delete(&Todo{})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -287,24 +354,23 @@ func (s *Service) Remove(id string, userID uuid.UUID) error {
 			return gorm.ErrRecordNotFound
 		}
 
-		var row struct {
-			Content string
-			Preview string
-		}
-		if err := tx.Table("notes").Select("content, preview").Where("id = ?", t.NoteID).Scan(&row).Error; err != nil {
-			return err
-		}
-
 		// note: <li> not found in content/preview is fine, skip writing it back
-		noteUpdates := map[string]any{
-			"todo_total": gorm.Expr("(SELECT COUNT(*) FROM todos WHERE note_id = ?)", t.NoteID),
-			"todo_done":  gorm.Expr("(SELECT COUNT(*) FROM todos WHERE note_id = ? AND checked = true)", t.NoteID),
+		noteUpdates["todo_total"] = gorm.Expr("(SELECT COUNT(*) FROM todos WHERE note_id = ?)", t.NoteID)
+		noteUpdates["todo_done"] = gorm.Expr("(SELECT COUNT(*) FROM todos WHERE note_id = ? AND checked = true)", t.NoteID)
+		// preview v2 sudah datar, jadi child punya <li> sendiri yang perlu dihapus satu per satu
+		preview, previewChanged := row.Preview, false
+		for _, rid := range removed {
+			if next, ok := removeTodoFromContent(preview, rid); ok {
+				preview, previewChanged = next, true
+			}
 		}
-		if content, ok := removeTodoFromContent(row.Content, id); ok {
-			noteUpdates["content"] = content
-		}
-		if preview, ok := removeTodoFromContent(row.Preview, id); ok {
+		if previewChanged {
 			noteUpdates["preview"] = preview
+		}
+		if !row.isV2() {
+			if content, ok := removeTodoFromContent(row.Content, id); ok {
+				noteUpdates["content"] = content
+			}
 		}
 
 		return tx.Table("notes").Where("id = ?", t.NoteID).Updates(noteUpdates).Error
@@ -421,6 +487,50 @@ func (s *Service) FindGroupByToday(userID uuid.UUID, date time.Time) (TodayGroup
 		Overdue:   ToResponses(overdueTodos),
 		Completed: ToResponses(completedTodos),
 	}, nil
+}
+
+type noteContent struct {
+	Content        string
+	Preview        string
+	ContentJSON    json.RawMessage
+	ContentVersion int
+}
+
+func (n noteContent) isV2() bool {
+	return n.ContentVersion >= 2 && len(n.ContentJSON) > 0
+}
+
+func loadNoteContent(tx *gorm.DB, noteID string) (noteContent, error) {
+	var row noteContent
+	err := tx.Table("notes").
+		Select("content, preview, content_json, content_version").
+		Where("id = ?", noteID).
+		Scan(&row).Error
+	return row, err
+}
+
+func writeContentJSON(updates map[string]any, doc *prosemirror.Node) error {
+	raw, err := doc.Marshal()
+	if err != nil {
+		return err
+	}
+	updates["content_json"] = string(raw)
+	return nil
+}
+
+// priority "none" di DB = "" di editor (lihat normalizePriority di FE)
+func priorityAttr(p Priority) string {
+	if p == PriorityNone {
+		return ""
+	}
+	return string(p)
+}
+
+func nullableDate(s *string) any {
+	if s == nil || *s == "" {
+		return nil
+	}
+	return *s
 }
 
 func parseDate(s *string) *time.Time {

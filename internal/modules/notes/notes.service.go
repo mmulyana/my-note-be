@@ -10,10 +10,17 @@ import (
 	"time"
 
 	"my-note-be/internal/modules/labels"
+	"my-note-be/internal/modules/todos"
+	"my-note-be/internal/prosemirror"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+)
+
+var (
+	ErrInvalidContentJSON  = errors.New("contentJson must be a prosemirror doc")
+	ErrContentJSONRequired = errors.New("this note uses a newer format, please refresh first")
 )
 
 var headingRe = regexp.MustCompile(`(?i)<h[1-3][^>]*>(.*?)</h[1-3]>`)
@@ -29,7 +36,9 @@ func NewService(db *gorm.DB) *Service {
 
 func orderTodosByContent(db *gorm.DB) *gorm.DB {
 	return db.
-		Order(`NULLIF(strpos((SELECT content FROM notes WHERE notes.id = todos.note_id), 'data-id="' || todos.id || '"'), 0) ASC NULLS LAST`).
+		// note v2: HTML-nya bisa stale setelah edit dari halaman Todos, jadi urutan diambil dari position
+		Order(`CASE WHEN (SELECT content_version FROM notes WHERE notes.id = todos.note_id) >= 2 THEN todos.position
+			ELSE NULLIF(strpos((SELECT content FROM notes WHERE notes.id = todos.note_id), 'data-id="' || todos.id || '"'), 0) END ASC NULLS LAST`).
 		Order("todos.created_at ASC").
 		Order("todos.id ASC")
 }
@@ -190,13 +199,26 @@ func (s *Service) FindOne(id string, userID uuid.UUID) (*Note, error) {
 
 func (s *Service) Create(userID uuid.UUID, in CreateNoteInput) (*Note, error) {
 	note := Note{
-		ID:       in.ID,
-		UserID:   userID,
-		Content:  in.Content,
-		Title:    extractTitle(in.Content),
-		FolderID: in.FolderID,
+		ID:             in.ID,
+		UserID:         userID,
+		Content:        in.Content,
+		Title:          extractTitle(in.Content),
+		ContentVersion: 1,
+		FolderID:       in.FolderID,
 		// note: negative epoch ms so new notes sort first (position ASC), matching the backfill in migration 23
 		Position: -float64(time.Now().UnixMilli()),
+	}
+
+	var doc *prosemirror.Node
+	if len(in.ContentJSON) > 0 {
+		var err error
+		doc, err = prosemirror.Parse(in.ContentJSON)
+		if err != nil {
+			return nil, ErrInvalidContentJSON
+		}
+		note.ContentJSON = in.ContentJSON
+		note.ContentVersion = 2
+		note.Title = doc.FirstHeading()
 	}
 
 	if in.ParentID != nil {
@@ -219,46 +241,8 @@ func (s *Service) Create(userID uuid.UUID, in CreateNoteInput) (*Note, error) {
 			return err
 		}
 
-		diff := in.TodoDiff
-
-		if len(diff.Removed) > 0 {
-			if err := tx.Where("id IN ? AND note_id = ?", diff.Removed, note.ID).Delete(&Todo{}).Error; err != nil {
-				return err
-			}
-		}
-
-		for _, a := range diff.Added {
-			p := a.Priority
-			if p == "" {
-				p = PriorityNone
-			}
-			todo := Todo{
-				ID:       a.ID,
-				NoteID:   note.ID,
-				Text:     a.Text,
-				Checked:  a.Checked,
-				Deadline: parseDate(a.Deadline),
-				Today:    parseDate(a.Today),
-				Priority: p,
-				Tags:     json.RawMessage(`[]`),
-			}
-			if err := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"text", "checked", "deadline", "today", "priority", "updated_at"}),
-			}).Create(&todo).Error; err != nil {
-				return err
-			}
-		}
-
-		for _, u := range diff.Updated {
-			fields := buildUpdateMap(u.Fields)
-			if len(fields) == 0 {
-				continue
-			}
-			fields["updated_at"] = gorm.Expr("now()")
-			if err := tx.Model(&Todo{}).Where("id = ? AND note_id = ?", u.ID, note.ID).Updates(fields).Error; err != nil {
-				return err
-			}
+		if err := applyTodoDiff(tx, note.ID, in.TodoDiff, doc); err != nil {
+			return err
 		}
 
 		if err := applyLinkDiff(tx, note.ID, in.LinkDiff); err != nil {
@@ -304,6 +288,21 @@ func (s *Service) Save(id string, userID uuid.UUID, in SaveNoteInput) (*Note, er
 			"text":      tagRe.ReplaceAllString(in.Preview, ""),
 			"folder_id": folderID,
 		}
+		var doc *prosemirror.Node
+		switch {
+		case len(in.ContentJSON) > 0:
+			var err error
+			doc, err = prosemirror.Parse(in.ContentJSON)
+			if err != nil {
+				return ErrInvalidContentJSON
+			}
+			noteUpdates["content_json"] = string(in.ContentJSON)
+			noteUpdates["content_version"] = 2
+			noteUpdates["title"] = doc.FirstHeading()
+		case existing.ContentVersion >= 2:
+			// tab lama yang hanya mengirim HTML akan menimpa JSON dan meratakan nested todo
+			return ErrContentJSONRequired
+		}
 		if in.Pinned != nil {
 			noteUpdates["pinned"] = *in.Pinned
 		}
@@ -338,46 +337,8 @@ func (s *Service) Save(id string, userID uuid.UUID, in SaveNoteInput) (*Note, er
 			return err
 		}
 
-		diff := in.TodoDiff
-
-		if len(diff.Removed) > 0 {
-			if err := tx.Where("id IN ? AND note_id = ?", diff.Removed, id).Delete(&Todo{}).Error; err != nil {
-				return err
-			}
-		}
-
-		for _, a := range diff.Added {
-			p := a.Priority
-			if p == "" {
-				p = PriorityNone
-			}
-			todo := Todo{
-				ID:       a.ID,
-				NoteID:   id,
-				Text:     a.Text,
-				Checked:  a.Checked,
-				Deadline: parseDate(a.Deadline),
-				Today:    parseDate(a.Today),
-				Priority: p,
-				Tags:     json.RawMessage(`[]`),
-			}
-			if err := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"text", "checked", "deadline", "today", "priority", "updated_at"}),
-			}).Create(&todo).Error; err != nil {
-				return err
-			}
-		}
-
-		for _, u := range diff.Updated {
-			fields := buildUpdateMap(u.Fields)
-			if len(fields) == 0 {
-				continue
-			}
-			fields["updated_at"] = gorm.Expr("now()")
-			if err := tx.Model(&Todo{}).Where("id = ? AND note_id = ?", u.ID, id).Updates(fields).Error; err != nil {
-				return err
-			}
+		if err := applyTodoDiff(tx, id, in.TodoDiff, doc); err != nil {
+			return err
 		}
 
 		if err := applyLinkDiff(tx, id, in.LinkDiff); err != nil {
@@ -416,6 +377,57 @@ func (s *Service) Remove(id string, userID uuid.UUID) error {
 		}
 		return labels.DeleteUnused(tx, userID, labelIDs)
 	})
+}
+
+// Placement disinkronkan sebelum hapus: parent_id ON DELETE CASCADE akan ikut menghapus child yang masih ada di JSON
+// kalau parent-nya dihapus dalam save yang sama.
+func applyTodoDiff(tx *gorm.DB, noteID string, diff TodoDiff, doc *prosemirror.Node) error {
+	for _, a := range diff.Added {
+		p := a.Priority
+		if p == "" {
+			p = PriorityNone
+		}
+		todo := Todo{
+			ID:       a.ID,
+			NoteID:   noteID,
+			Text:     a.Text,
+			Checked:  a.Checked,
+			Deadline: parseDate(a.Deadline),
+			Today:    parseDate(a.Today),
+			Priority: p,
+			Tags:     json.RawMessage(`[]`),
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"text", "checked", "deadline", "today", "priority", "updated_at"}),
+		}).Create(&todo).Error; err != nil {
+			return err
+		}
+	}
+
+	for _, u := range diff.Updated {
+		fields := buildUpdateMap(u.Fields)
+		if len(fields) == 0 {
+			continue
+		}
+		fields["updated_at"] = gorm.Expr("now()")
+		if err := tx.Model(&Todo{}).Where("id = ? AND note_id = ?", u.ID, noteID).Updates(fields).Error; err != nil {
+			return err
+		}
+	}
+
+	if doc != nil {
+		if err := todos.SyncPlacement(tx, noteID, doc); err != nil {
+			return err
+		}
+	}
+
+	if len(diff.Removed) > 0 {
+		if err := tx.Where("id IN ? AND note_id = ?", diff.Removed, noteID).Delete(&Todo{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // note: nil names = request did not carry labels, leave the note's labels untouched; empty = clear them all

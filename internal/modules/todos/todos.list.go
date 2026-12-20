@@ -2,9 +2,12 @@ package todos
 
 import (
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"my-note-be/internal/modules/labels"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -35,6 +38,8 @@ type ListFilter struct {
 	Priorities     []Priority
 	Status         string
 	ExcludeOverdue bool
+	GroupByNote    bool
+	Tags           []string
 	Sort           string
 	Desc           bool
 	Today          time.Time
@@ -46,6 +51,8 @@ type listRow struct {
 	NoteSecret bool
 	ChildCount int
 	ChildDone  int
+	NoteTotal  int
+	NoteDone   int
 }
 
 func parseListFilter(c *gin.Context) (ListFilter, error) {
@@ -97,6 +104,15 @@ func parseListFilter(c *gin.Context) (ListFilter, error) {
 		f.ParentID = &raw
 	}
 
+	f.Tags = labels.NormalizeTags(splitCSV(c.Query("tags")))
+
+	switch g := c.Query("groupBy"); g {
+	case "":
+	case "note":
+		f.GroupByNote = true
+	default:
+		return f, errors.New("invalid groupBy")
+	}
 	if v, err := strconv.ParseBool(c.Query("excludeOverdue")); err == nil {
 		f.ExcludeOverdue = v
 	}
@@ -149,6 +165,9 @@ func (f ListFilter) scope(db *gorm.DB) *gorm.DB {
 	case StatusDone:
 		db = db.Where("todos.checked = true")
 	}
+	if len(f.Tags) > 0 {
+		db = db.Where("EXISTS (SELECT 1 FROM jsonb_array_elements_text(todos.tags) AS tag WHERE tag IN ?)", f.Tags)
+	}
 	if f.ExcludeOverdue {
 		db = db.Where("(todos.checked = true OR todos.deadline IS NULL OR todos.deadline >= ?::date)", f.Today.Format("2006-01-02"))
 	}
@@ -165,6 +184,9 @@ func (f ListFilter) dir() string {
 func (f ListFilter) order(db *gorm.DB) *gorm.DB {
 	if f.ParentID != nil {
 		return db.Order(contentOrder).Order("todos.id")
+	}
+	if f.GroupByNote {
+		db = db.Order("(todos.note_id IS NULL)").Order("notes.updated_at DESC NULLS LAST").Order("notes.id")
 	}
 	switch f.Sort {
 	case SortPriority:
@@ -195,7 +217,9 @@ func (s *Service) FindAll(userID uuid.UUID, f ListFilter, page, limit int) ([]li
 	err := f.order(base()).
 		Select(`todos.*, COALESCE(notes.title, '') AS note_title, COALESCE(notes.secret, false) OR COALESCE(folders.secret, false) AS note_secret,
 			(SELECT COUNT(*) FROM todos c WHERE c.parent_id = todos.id) AS child_count,
-			(SELECT COUNT(*) FROM todos c WHERE c.parent_id = todos.id AND c.checked) AS child_done`).
+			(SELECT COUNT(*) FROM todos c WHERE c.parent_id = todos.id AND c.checked) AS child_done,
+			(SELECT COUNT(*) FROM todos n WHERE n.note_id = todos.note_id) AS note_total,
+			(SELECT COUNT(*) FROM todos n WHERE n.note_id = todos.note_id AND n.checked) AS note_done`).
 		Offset((page - 1) * limit).
 		Limit(limit).
 		Scan(&rows).Error
@@ -207,11 +231,53 @@ func ToListResponses(rows []listRow) []TodoResponse {
 	for i, r := range rows {
 		res := ToResponse(r.Todo)
 		if r.NoteID != nil {
-			res.Note = &NoteRef{ID: *r.NoteID, Title: r.NoteTitle, Secret: r.NoteSecret}
+			res.Note = &NoteRef{ID: *r.NoteID, Title: r.NoteTitle, Secret: r.NoteSecret, Total: r.NoteTotal, Done: r.NoteDone}
 		}
 		res.ChildCount = r.ChildCount
 		res.ChildDone = r.ChildDone
 		out[i] = res
 	}
 	return out
+}
+
+type TagCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+func (s *Service) Tags(userID uuid.UUID) ([]TagCount, error) {
+	var used []TagCount
+	err := s.db.Raw(`
+		SELECT tag AS name, COUNT(*) AS count
+		FROM todos
+		LEFT JOIN notes ON notes.id = todos.note_id
+		CROSS JOIN LATERAL jsonb_array_elements_text(todos.tags) AS tag
+		WHERE (notes.user_id = ? AND notes.archived = false) OR todos.user_id = ?
+		GROUP BY tag`, userID, userID).Scan(&used).Error
+	if err != nil {
+		return nil, err
+	}
+
+	var names []string
+	if err := s.db.Table("labels").Where("user_id = ?", userID).Pluck("name", &names).Error; err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, u := range used {
+		seen[u.Name] = true
+	}
+	for _, n := range names {
+		n = strings.ToLower(n)
+		if !seen[n] {
+			seen[n] = true
+			used = append(used, TagCount{Name: n})
+		}
+	}
+	sort.Slice(used, func(i, j int) bool {
+		if used[i].Count != used[j].Count {
+			return used[i].Count > used[j].Count
+		}
+		return used[i].Name < used[j].Name
+	})
+	return used, nil
 }

@@ -234,3 +234,16 @@ func respondLookupError(c *gin.Context, err error) {
 	}
 	response.Error(c, http.StatusInternalServerError, err.Error())
 }
+
+func (h *Handler) Tags(c *gin.Context) {
+	uid, ok := helpers.ParseUserID(c)
+	if !ok {
+		return
+	}
+	tags, err := h.service.Tags(uid)
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	response.OK(c, "ok", tags)
+}

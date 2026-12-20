@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"my-note-be/internal/modules/blocks"
+	"my-note-be/internal/modules/labels"
 	"my-note-be/internal/prosemirror"
 
 	"github.com/google/uuid"
@@ -59,7 +60,7 @@ func (s *Service) Create(userID uuid.UUID, in TodoInput) (*Todo, error) {
 		Deadline: parseDate(in.Deadline),
 		Today:    parseDate(in.Today),
 		Priority: p,
-		Tags:     json.RawMessage(`[]`),
+		Tags:     marshalTags(in.Tags),
 	}
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -88,7 +89,7 @@ func (s *Service) Create(userID uuid.UUID, in TodoInput) (*Todo, error) {
 			if in.LastTodoID != nil {
 				afterID = *in.LastTodoID
 			}
-			doc.InsertTask(afterID, prosemirror.NewTask(t.ID, in.Text, in.Checked, in.Deadline, in.Today, priorityAttr(p)))
+			doc.InsertTask(afterID, newTask(t, in, p))
 			if err := blocks.PersistDoc(tx, in.NoteID, doc); err != nil {
 				return err
 			}
@@ -107,7 +108,7 @@ func (s *Service) Create(userID uuid.UUID, in TodoInput) (*Todo, error) {
 			if in.LastTodoID != nil {
 				afterID = *in.LastTodoID
 			}
-			doc.InsertTask(afterID, prosemirror.NewTask(t.ID, in.Text, in.Checked, in.Deadline, in.Today, priorityAttr(p)))
+			doc.InsertTask(afterID, newTask(t, in, p))
 			if err := writeContentJSON(noteUpdates, doc); err != nil {
 				return err
 			}
@@ -126,6 +127,12 @@ func (s *Service) Create(userID uuid.UUID, in TodoInput) (*Todo, error) {
 	return &t, nil
 }
 
+func newTask(t Todo, in TodoInput, p Priority) *prosemirror.Node {
+	task := prosemirror.NewTask(t.ID, in.Text, in.Checked, in.Deadline, in.Today, priorityAttr(p))
+	task.SetAttr("tags", unmarshalTags(t.Tags))
+	return task
+}
+
 func (s *Service) createStandalone(userID uuid.UUID, in TodoInput) (*Todo, error) {
 	p := in.Priority
 	if p == "" {
@@ -139,7 +146,7 @@ func (s *Service) createStandalone(userID uuid.UUID, in TodoInput) (*Todo, error
 		Deadline: parseDate(in.Deadline),
 		Today:    parseDate(in.Today),
 		Priority: p,
-		Tags:     json.RawMessage(`[]`),
+		Tags:     marshalTags(in.Tags),
 	}
 	if err := s.db.Create(&t).Error; err != nil {
 		return nil, err
@@ -225,6 +232,9 @@ func (s *Service) Update(id string, userID uuid.UUID, in TodoUpdateInput) (*Todo
 		}
 		fields["priority"] = priority
 	}
+	if in.Tags != nil {
+		fields["tags"] = marshalTags(*in.Tags)
+	}
 	if len(fields) == 0 {
 		return t, nil
 	}
@@ -269,6 +279,9 @@ func (s *Service) Update(id string, userID uuid.UUID, in TodoUpdateInput) (*Todo
 			}
 			if in.Priority != nil {
 				node.SetAttr("priority", priorityAttr(*in.Priority))
+			}
+			if in.Tags != nil {
+				node.SetAttr("tags", labels.NormalizeTags(*in.Tags))
 			}
 		}
 

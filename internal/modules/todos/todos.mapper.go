@@ -1,5 +1,11 @@
 package todos
 
+import (
+	"encoding/json"
+
+	"my-note-be/internal/modules/labels"
+)
+
 func ToResponse(t Todo) TodoResponse {
 	priority := t.Priority
 	if priority == PriorityNone {
@@ -13,6 +19,7 @@ func ToResponse(t Todo) TodoResponse {
 		Text:      t.Text,
 		Checked:   t.Checked,
 		Priority:  priority,
+		Tags:      unmarshalTags(t.Tags),
 		CreatedAt: t.CreatedAt,
 		UpdatedAt: t.UpdatedAt,
 	}
@@ -33,4 +40,20 @@ func ToResponses(todos []Todo) []TodoResponse {
 		out[i] = ToResponse(t)
 	}
 	return out
+}
+
+func unmarshalTags(raw json.RawMessage) []string {
+	tags := []string{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &tags)
+	}
+	return tags
+}
+
+func marshalTags(tags []string) json.RawMessage {
+	raw, err := json.Marshal(labels.NormalizeTags(tags))
+	if err != nil {
+		return json.RawMessage(`[]`)
+	}
+	return raw
 }

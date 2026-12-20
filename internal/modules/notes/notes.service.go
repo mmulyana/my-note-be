@@ -464,11 +464,11 @@ func applyTodoDiff(tx *gorm.DB, noteID string, diff TodoDiff, doc *prosemirror.N
 			Deadline: parseDate(a.Deadline),
 			Today:    parseDate(a.Today),
 			Priority: p,
-			Tags:     json.RawMessage(`[]`),
+			Tags:     marshalTags(a.Tags),
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"text", "checked", "deadline", "today", "priority", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"text", "checked", "deadline", "today", "priority", "tags", "updated_at"}),
 		}).Create(&todo).Error; err != nil {
 			return err
 		}
@@ -716,6 +716,12 @@ func buildUpdateMap(fields map[string]json.RawMessage) map[string]any {
 			}
 		}
 	}
+	if raw, ok := fields["tags"]; ok {
+		var tags []string
+		if json.Unmarshal(raw, &tags) == nil {
+			out["tags"] = marshalTags(tags)
+		}
+	}
 	if raw, ok := fields["priority"]; ok {
 		var v string
 		if json.Unmarshal(raw, &v) == nil {
@@ -727,6 +733,14 @@ func buildUpdateMap(fields map[string]json.RawMessage) map[string]any {
 	}
 
 	return out
+}
+
+func marshalTags(tags []string) json.RawMessage {
+	raw, err := json.Marshal(labels.NormalizeTags(tags))
+	if err != nil {
+		return json.RawMessage(`[]`)
+	}
+	return raw
 }
 
 func parseDate(s *string) *time.Time {

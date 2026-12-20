@@ -2,6 +2,7 @@ package todos
 
 import (
 	"encoding/json"
+	"github.com/google/uuid"
 	"time"
 )
 
@@ -16,7 +17,8 @@ const (
 
 type Todo struct {
 	ID        string          `gorm:"type:text;primaryKey" json:"id"`
-	NoteID    string          `gorm:"type:text;not null;index" json:"noteId"`
+	NoteID    *string         `gorm:"type:text;index" json:"noteId"`
+	UserID    *uuid.UUID      `gorm:"type:uuid" json:"-"`
 	ParentID  *string         `gorm:"type:text" json:"parentId"`
 	Position  int             `gorm:"not null;default:0" json:"position"`
 	Text      string          `gorm:"type:text;not null;default:''" json:"text"`

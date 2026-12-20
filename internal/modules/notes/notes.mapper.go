@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"my-note-be/internal/modules/blocks"
 	"my-note-be/internal/modules/folders"
 
 	"github.com/google/uuid"
@@ -107,6 +108,8 @@ type NoteDetailResponse struct {
 	Content        string                 `json:"content"`
 	ContentJSON    json.RawMessage        `json:"contentJson"`
 	ContentVersion int                    `json:"contentVersion"`
+	Blocks         []blocks.Response      `json:"blocks,omitempty"`
+	HasMore        bool                   `json:"hasMore"`
 	FolderID       *uuid.UUID             `json:"folderId"`
 	Folder         *FolderResponse        `json:"folder"`
 	Todos          []TodoResponse         `json:"todos"`
@@ -143,14 +146,19 @@ func ToDetailResponse(n Note) NoteDetailResponse {
 	if n.Parent != nil {
 		parent = &NoteRefResponse{ID: n.Parent.ID, Title: n.Parent.Title}
 	}
+	content, contentJSON := n.Content, n.ContentJSON
+	// note: untuk v3 isi note ada di block; content/content_json yang tersisa basi dan hanya memperbesar respons
+	if n.ContentVersion >= 3 {
+		content, contentJSON = "", nil
+	}
 	return NoteDetailResponse{
 		ID:             n.ID,
 		ParentID:       n.ParentID,
 		Parent:         parent,
 		Children:       ToListItemResponses(n.Children),
 		Title:          n.Title,
-		Content:        n.Content,
-		ContentJSON:    n.ContentJSON,
+		Content:        content,
+		ContentJSON:    contentJSON,
 		ContentVersion: n.ContentVersion,
 		FolderID:       n.FolderID,
 		Folder:         toFolderResponse(n.Folder),
@@ -163,6 +171,13 @@ func ToDetailResponse(n Note) NoteDetailResponse {
 		CreatedAt:      n.CreatedAt,
 		UpdatedAt:      n.UpdatedAt,
 	}
+}
+
+func ToDetailResponseWithBlocks(n Note, rows []blocks.Block, hasMore bool) NoteDetailResponse {
+	res := ToDetailResponse(n)
+	res.Blocks = blocks.ToResponses(rows)
+	res.HasMore = hasMore
+	return res
 }
 
 func toTodoResponse(t Todo) TodoResponse {

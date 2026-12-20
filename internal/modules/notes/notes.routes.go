@@ -13,6 +13,7 @@ func RegisterRoutes(r *gin.RouterGroup, db *gorm.DB) {
 		g.GET("", h.FindAll)
 		g.GET("/counts", h.Counts)
 		g.GET("/:id", h.FindOne)
+		g.GET("/:id/blocks", h.Blocks)
 		g.POST("", h.Create)
 		g.PATCH("/folder", h.SetFolder)
 		g.PATCH("/:id", h.Save)

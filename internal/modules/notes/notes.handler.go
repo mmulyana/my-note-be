@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"my-note-be/internal/helpers"
+	"my-note-be/internal/modules/blocks"
 	"my-note-be/internal/response"
 
 	"github.com/gin-gonic/gin"
@@ -204,12 +205,67 @@ func (h *Handler) FindOne(c *gin.Context) {
 		return
 	}
 
+	// note: opt-in supaya FE lama yang belum paham block tetap menerima content/contentJson
+	if c.Query("blocks") == "1" {
+		note, rows, more, err := h.service.FindOneWithBlocks(id, uid)
+		if err != nil {
+			respondLookupError(c, err)
+			return
+		}
+		response.OK(c, "ok", ToDetailResponseWithBlocks(*note, rows, more))
+		return
+	}
+
 	note, err := h.service.FindOne(id, uid)
 	if err != nil {
 		respondLookupError(c, err)
 		return
 	}
 	response.OK(c, "ok", ToDetailResponse(*note))
+}
+
+const (
+	defaultBlocksLimit = 100
+	maxBlocksLimit     = 500
+)
+
+func (h *Handler) Blocks(c *gin.Context) {
+	id := c.Param("id")
+	uid, ok := helpers.ParseUserID(c)
+	if !ok {
+		return
+	}
+
+	var after *float64
+	if raw := c.Query("after"); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid after")
+			return
+		}
+		after = &v
+	}
+	limit := defaultBlocksLimit
+	if raw := c.Query("limit"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 {
+			response.Error(c, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = min(v, maxBlocksLimit)
+	}
+
+	rows, more, err := h.service.Blocks(id, uid, after, limit)
+	if err != nil {
+		respondLookupError(c, err)
+		return
+	}
+	var next *float64
+	if more {
+		last := rows[len(rows)-1].Position
+		next = &last
+	}
+	response.OK(c, "ok", gin.H{"blocks": blocks.ToResponses(rows), "hasMore": more, "nextCursor": next})
 }
 
 func (h *Handler) Create(c *gin.Context) {
@@ -271,7 +327,7 @@ func (h *Handler) Remove(c *gin.Context) {
 }
 
 func respondLookupError(c *gin.Context, err error) {
-	if errors.Is(err, ErrContentJSONRequired) {
+	if errors.Is(err, ErrContentJSONRequired) || errors.Is(err, blocks.ErrStale) {
 		response.Error(c, http.StatusConflict, err.Error())
 		return
 	}

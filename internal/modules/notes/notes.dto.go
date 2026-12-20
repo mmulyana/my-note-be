@@ -3,6 +3,8 @@ package notes
 import (
 	"encoding/json"
 
+	"my-note-be/internal/modules/blocks"
+
 	"github.com/google/uuid"
 )
 
@@ -19,8 +21,9 @@ type CreateNoteInput struct {
 }
 
 type SaveNoteInput struct {
-	Content        string          `json:"content" binding:"required"`
+	Content        string          `json:"content"`
 	ContentJSON    json.RawMessage `json:"contentJson"`
+	BlockDiff      *blocks.Diff    `json:"blockDiff"`
 	Preview        string          `json:"preview"`
 	TodoDiff       TodoDiff        `json:"todoDiff"`
 	LinkDiff       LinkDiff        `json:"linkDiff"`

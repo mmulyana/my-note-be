@@ -8,7 +8,7 @@ import (
 
 type TodoInput struct {
 	ID         string   `json:"id" binding:"required"`
-	NoteID     string   `json:"noteId" binding:"required"`
+	NoteID     string   `json:"noteId"`
 	Text       string   `json:"text"`
 	Checked    bool     `json:"checked"`
 	Deadline   *string  `json:"deadline"`
@@ -25,18 +25,27 @@ type TodoUpdateInput struct {
 	Priority *Priority            `json:"priority"`
 }
 
+type NoteRef struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Secret bool   `json:"secret"`
+}
+
 type TodoResponse struct {
-	ID        string    `json:"id"`
-	NoteID    string    `json:"noteId"`
-	ParentID  *string   `json:"parentId"`
-	Position  int       `json:"position"`
-	Text      string    `json:"text"`
-	Checked   bool      `json:"checked"`
-	Deadline  *string   `json:"deadline"`
-	Today     *string   `json:"today"`
-	Priority  Priority  `json:"priority"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID         string    `json:"id"`
+	NoteID     *string   `json:"noteId"`
+	ParentID   *string   `json:"parentId"`
+	Position   int       `json:"position"`
+	Text       string    `json:"text"`
+	Checked    bool      `json:"checked"`
+	Deadline   *string   `json:"deadline"`
+	Today      *string   `json:"today"`
+	Priority   Priority  `json:"priority"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+	Note       *NoteRef  `json:"note,omitempty"`
+	ChildCount int       `json:"childCount,omitempty"`
+	ChildDone  int       `json:"childDone,omitempty"`
 }
 
 type DateGroup struct {

@@ -1,0 +1,5 @@
+DELETE FROM todos WHERE note_id IS NULL;
+DROP INDEX IF EXISTS todos_user_id_idx;
+ALTER TABLE todos DROP CONSTRAINT IF EXISTS todos_owner_check;
+ALTER TABLE todos DROP COLUMN IF EXISTS user_id;
+ALTER TABLE todos ALTER COLUMN note_id SET NOT NULL;

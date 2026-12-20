@@ -57,6 +57,7 @@ type TodoInput struct {
 	Deadline *string      `json:"deadline"`
 	Today    *string      `json:"today"`
 	Priority TodoPriority `json:"priority"`
+	Tags     []string     `json:"tags"`
 }
 
 type TodoUpdate struct {

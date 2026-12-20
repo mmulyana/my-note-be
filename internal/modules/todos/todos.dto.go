@@ -14,6 +14,7 @@ type TodoInput struct {
 	Deadline   *string  `json:"deadline"`
 	Today      *string  `json:"today"`
 	Priority   Priority `json:"priority"`
+	Tags       []string `json:"tags"`
 	LastTodoID *string  `json:"lastTodoId"`
 }
 
@@ -23,12 +24,15 @@ type TodoUpdateInput struct {
 	Deadline utils.OptionalString `json:"deadline"`
 	Today    utils.OptionalString `json:"today"`
 	Priority *Priority            `json:"priority"`
+	Tags     *[]string            `json:"tags"`
 }
 
 type NoteRef struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Secret bool   `json:"secret"`
+	Total  int    `json:"total"`
+	Done   int    `json:"done"`
 }
 
 type TodoResponse struct {
@@ -41,6 +45,7 @@ type TodoResponse struct {
 	Deadline   *string   `json:"deadline"`
 	Today      *string   `json:"today"`
 	Priority   Priority  `json:"priority"`
+	Tags       []string  `json:"tags"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 	Note       *NoteRef  `json:"note,omitempty"`

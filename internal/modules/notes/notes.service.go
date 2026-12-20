@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"my-note-be/internal/modules/blocks"
 	"my-note-be/internal/modules/labels"
 	"my-note-be/internal/modules/todos"
 	"my-note-be/internal/prosemirror"
@@ -98,7 +99,8 @@ func (s *Service) FindAll(userID uuid.UUID, labelID *uuid.UUID, folderID *uuid.U
 		}
 		if search != "" {
 			pattern := "%" + search + "%"
-			db = db.Where("notes.title ILIKE ? OR notes.text ILIKE ?", pattern, pattern)
+			// note: notes.text hanya berisi preview, jadi isi note v3 dicari lewat teks per block
+			db = db.Where("notes.title ILIKE ? OR notes.text ILIKE ? OR EXISTS (SELECT 1 FROM blocks b WHERE b.note_id = notes.id AND b.text ILIKE ?)", pattern, pattern, pattern)
 		}
 		return db
 	}
@@ -146,8 +148,8 @@ func (s *Service) Counts(userID uuid.UUID) (CountsResponse, error) {
 			(SELECT COUNT(*) FROM notes WHERE user_id = @uid AND archived = false
 				AND (folder_id IS NULL OR folder_id NOT IN (SELECT id FROM folders WHERE isolated = true AND deleted_at IS NULL))) AS notes,
 			(SELECT COUNT(*) FROM notes WHERE user_id = @uid AND archived = true) AS archive,
-			(SELECT COUNT(*) FROM todos t JOIN notes n ON n.id = t.note_id
-				WHERE n.user_id = @uid AND n.archived = false AND t.checked = false) AS todos,
+			(SELECT COUNT(*) FROM todos t LEFT JOIN notes n ON n.id = t.note_id
+				WHERE ((n.user_id = @uid AND n.archived = false) OR t.user_id = @uid) AND t.checked = false) AS todos,
 			(SELECT COUNT(*) FROM labels WHERE user_id = @uid) AS labels
 	`, sql.Named("uid", userID)).Scan(&out).Error
 	if err != nil {
@@ -195,6 +197,54 @@ func (s *Service) FindOne(id string, userID uuid.UUID) (*Note, error) {
 		return nil, err
 	}
 	return &note, nil
+}
+
+func (s *Service) FindOneWithBlocks(id string, userID uuid.UUID) (*Note, []blocks.Block, bool, error) {
+	if err := s.convertToBlocks(id, userID); err != nil {
+		return nil, nil, false, err
+	}
+	note, err := s.FindOne(id, userID)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if note.ContentVersion < 3 {
+		return note, nil, false, nil
+	}
+	rows, more, err := blocks.Page(s.db, id, nil, blocks.FirstPageSize)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return note, rows, more, nil
+}
+
+func (s *Service) convertToBlocks(id string, userID uuid.UUID) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var n Note
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "content_version", "content_json").
+			First(&n, "id = ? AND user_id = ?", id, userID).Error
+		if err != nil {
+			return err
+		}
+		if n.ContentVersion != 2 || len(n.ContentJSON) == 0 {
+			return nil
+		}
+		doc, err := prosemirror.Parse(n.ContentJSON)
+		if err != nil {
+			return err
+		}
+		if err := blocks.ReplaceFromDoc(tx, id, doc); err != nil {
+			return err
+		}
+		return tx.Model(&Note{}).Where("id = ?", id).Update("content_version", 3).Error
+	})
+}
+
+func (s *Service) Blocks(id string, userID uuid.UUID, after *float64, limit int) ([]blocks.Block, bool, error) {
+	if err := s.db.Select("id").First(&Note{}, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+		return nil, false, err
+	}
+	return blocks.Page(s.db, id, after, limit)
 }
 
 func (s *Service) Create(userID uuid.UUID, in CreateNoteInput) (*Note, error) {
@@ -290,6 +340,25 @@ func (s *Service) Save(id string, userID uuid.UUID, in SaveNoteInput) (*Note, er
 		}
 		var doc *prosemirror.Node
 		switch {
+		case in.BlockDiff != nil:
+			// note: v2 baru pindah ke block lewat GET ?blocks=1; diff terhadap block yang basi akan menimpa isi note
+			if existing.ContentVersion == 2 {
+				return ErrContentJSONRequired
+			}
+			if err := blocks.ApplyDiff(tx, id, *in.BlockDiff); err != nil {
+				return err
+			}
+			var err error
+			doc, err = blocks.LoadDoc(tx, id)
+			if err != nil {
+				return err
+			}
+			delete(noteUpdates, "content")
+			noteUpdates["content_version"] = 3
+			noteUpdates["title"] = doc.FirstHeading()
+		case existing.ContentVersion >= 3:
+			// note: tab lama yang masih kirim JSON/HTML akan menimpa block
+			return ErrContentJSONRequired
 		case len(in.ContentJSON) > 0:
 			var err error
 			doc, err = prosemirror.Parse(in.ContentJSON)

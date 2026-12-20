@@ -55,12 +55,19 @@ func (h *Handler) FindAll(c *gin.Context) {
 		}
 	}
 
-	todos, total, err := h.service.FindAll(uid, labelID, page, limit)
+	f, err := parseListFilter(c)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	f.LabelID = labelID
+
+	rows, total, err := h.service.FindAll(uid, f, page, limit)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	response.OKPaginated(c, "ok", ToResponses(todos), page, limit, total)
+	response.OKPaginated(c, "ok", ToListResponses(rows), page, limit, total)
 }
 
 func (h *Handler) FindGroupByCreatedAt(c *gin.Context) {

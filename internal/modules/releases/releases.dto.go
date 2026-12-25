@@ -2,8 +2,6 @@ package releases
 
 import "time"
 
-// Input is the authoring payload. Every field but the title is optional, so a
-// draft can be created with a title alone and filled in later.
 type Input struct {
 	Version     string     `json:"version"`
 	Title       string     `json:"title" binding:"required"`

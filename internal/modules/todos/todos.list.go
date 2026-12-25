@@ -22,6 +22,11 @@ const (
 	SortPriority = "priority"
 	SortOverdue  = "overdue"
 	SortUpdated  = "updated"
+
+	GroupNote     = "note"
+	GroupDate     = "date"
+	GroupPriority = "priority"
+	GroupTag      = "tag"
 )
 
 const priorityRank = `(CASE todos.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)`
@@ -38,7 +43,7 @@ type ListFilter struct {
 	Priorities     []Priority
 	Status         string
 	ExcludeOverdue bool
-	GroupByNote    bool
+	GroupBy        string
 	Tags           []string
 	Sort           string
 	Desc           bool
@@ -53,6 +58,8 @@ type listRow struct {
 	ChildDone  int
 	NoteTotal  int
 	NoteDone   int
+	GroupKey   string
+	GroupTotal int
 }
 
 func parseListFilter(c *gin.Context) (ListFilter, error) {
@@ -107,9 +114,8 @@ func parseListFilter(c *gin.Context) (ListFilter, error) {
 	f.Tags = labels.NormalizeTags(splitCSV(c.Query("tags")))
 
 	switch g := c.Query("groupBy"); g {
-	case "":
-	case "note":
-		f.GroupByNote = true
+	case "", GroupNote, GroupDate, GroupPriority, GroupTag:
+		f.GroupBy = g
 	default:
 		return f, errors.New("invalid groupBy")
 	}
@@ -174,6 +180,19 @@ func (f ListFilter) scope(db *gorm.DB) *gorm.DB {
 	return db
 }
 
+// joinTags menggandakan baris per tag, jadi todo dengan beberapa tag muncul di setiap grupnya.
+// Tag todo rahasia tidak ikut karena judul grup akan membocorkannya.
+func (f ListFilter) joinTags(db *gorm.DB) *gorm.DB {
+	if f.GroupBy != GroupTag {
+		return db
+	}
+	const lateral = "LEFT JOIN LATERAL (SELECT DISTINCT value AS tag FROM jsonb_array_elements_text(todos.tags)) group_tag ON NOT (COALESCE(notes.secret, false) OR COALESCE(folders.secret, false))"
+	if len(f.Tags) > 0 {
+		return db.Joins(lateral+" AND group_tag.tag IN ?", f.Tags)
+	}
+	return db.Joins(lateral)
+}
+
 func (f ListFilter) dir() string {
 	if f.Desc {
 		return "DESC"
@@ -181,12 +200,44 @@ func (f ListFilter) dir() string {
 	return "ASC"
 }
 
+// groupKey: todo selesai yang deadline-nya lewat masuk 'earlier', biar 'overdue' cuma berisi yang masih harus dikejar.
+// Minggu berakhir hari Minggu.
+func (f ListFilter) groupKey() string {
+	switch f.GroupBy {
+	case GroupPriority:
+		return "todos.priority::text"
+	case GroupTag:
+		return "COALESCE('#' || group_tag.tag, 'none')"
+	case GroupDate:
+		day := func(offset int) string {
+			return "'" + f.Today.AddDate(0, 0, offset).Format("2006-01-02") + "'::date"
+		}
+		untilSunday := (7 - int(f.Today.Weekday())) % 7
+		return `(CASE
+			WHEN todos.deadline IS NULL THEN 'none'
+			WHEN todos.deadline < ` + day(0) + ` THEN (CASE WHEN todos.checked THEN 'earlier' ELSE 'overdue' END)
+			WHEN todos.deadline = ` + day(0) + ` THEN 'today'
+			WHEN todos.deadline = ` + day(1) + ` THEN 'tomorrow'
+			WHEN todos.deadline <= ` + day(untilSunday) + ` THEN 'week'
+			ELSE 'later' END)`
+	default:
+		return ""
+	}
+}
+
 func (f ListFilter) order(db *gorm.DB) *gorm.DB {
 	if f.ParentID != nil {
 		return db.Order(contentOrder).Order("todos.id")
 	}
-	if f.GroupByNote {
+	switch f.GroupBy {
+	case GroupNote:
 		db = db.Order("(todos.note_id IS NULL)").Order("notes.updated_at DESC NULLS LAST").Order("notes.id")
+	case GroupDate:
+		db = db.Order("array_position(ARRAY['overdue','today','tomorrow','week','later','none','earlier'], " + f.groupKey() + ")")
+	case GroupPriority:
+		db = db.Order(priorityRank + " DESC")
+	case GroupTag:
+		db = db.Order("group_tag.tag ASC NULLS LAST")
 	}
 	switch f.Sort {
 	case SortPriority:
@@ -197,14 +248,17 @@ func (f ListFilter) order(db *gorm.DB) *gorm.DB {
 	case SortUpdated:
 		db = db.Order("todos.updated_at " + f.dir())
 	}
+	if f.GroupBy == GroupDate {
+		db = db.Order("todos.deadline ASC NULLS LAST")
+	}
 	return db.Order("COALESCE(notes.updated_at, todos.created_at) DESC").Order("notes.id").Order(contentOrder).Order("todos.id")
 }
 
 func (s *Service) FindAll(userID uuid.UUID, f ListFilter, page, limit int) ([]listRow, int64, error) {
 	base := func() *gorm.DB {
-		return f.scope(s.db.Table("todos").
+		return f.scope(f.joinTags(s.db.Table("todos").
 			Joins("LEFT JOIN notes ON notes.id = todos.note_id").
-			Joins("LEFT JOIN folders ON folders.id = notes.folder_id AND folders.deleted_at IS NULL").
+			Joins("LEFT JOIN folders ON folders.id = notes.folder_id AND folders.deleted_at IS NULL")).
 			Where("(notes.user_id = ? AND notes.archived = false) OR todos.user_id = ?", userID, userID))
 	}
 
@@ -213,13 +267,18 @@ func (s *Service) FindAll(userID uuid.UUID, f ListFilter, page, limit int) ([]li
 		return nil, 0, err
 	}
 
+	groupColumns := ""
+	if key := f.groupKey(); key != "" {
+		groupColumns = ", " + key + " AS group_key, COUNT(*) OVER (PARTITION BY " + key + ") AS group_total"
+	}
+
 	var rows []listRow
 	err := f.order(base()).
 		Select(`todos.*, COALESCE(notes.title, '') AS note_title, COALESCE(notes.secret, false) OR COALESCE(folders.secret, false) AS note_secret,
 			(SELECT COUNT(*) FROM todos c WHERE c.parent_id = todos.id) AS child_count,
 			(SELECT COUNT(*) FROM todos c WHERE c.parent_id = todos.id AND c.checked) AS child_done,
 			(SELECT COUNT(*) FROM todos n WHERE n.note_id = todos.note_id) AS note_total,
-			(SELECT COUNT(*) FROM todos n WHERE n.note_id = todos.note_id AND n.checked) AS note_done`).
+			(SELECT COUNT(*) FROM todos n WHERE n.note_id = todos.note_id AND n.checked) AS note_done` + groupColumns).
 		Offset((page - 1) * limit).
 		Limit(limit).
 		Scan(&rows).Error
@@ -235,6 +294,8 @@ func ToListResponses(rows []listRow) []TodoResponse {
 		}
 		res.ChildCount = r.ChildCount
 		res.ChildDone = r.ChildDone
+		res.GroupKey = r.GroupKey
+		res.GroupTotal = r.GroupTotal
 		out[i] = res
 	}
 	return out

@@ -50,7 +50,6 @@ func (h *Handler) FindAll(c *gin.Context) {
 		folderID = &id
 	}
 
-	// note: hasFolder=true => only notes inside a folder, false => only loose notes
 	var hasFolder *bool
 	if raw := c.Query("hasFolder"); raw != "" {
 		v, err := strconv.ParseBool(raw)
@@ -107,7 +106,6 @@ func (h *Handler) FindAll(c *gin.Context) {
 		return
 	}
 
-	// note: cursor = id of the last note the client already has; client stops when a page returns < limit
 	notes, err := h.service.FindAll(uid, labelID, folderID, hasFolder, archived, pinned, hasTodo, includeChildren, tf, search, c.Query("lastId"), limit)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, err.Error())
@@ -331,7 +329,7 @@ func respondLookupError(c *gin.Context, err error) {
 		response.Error(c, http.StatusConflict, err.Error())
 		return
 	}
-	if errors.Is(err, ErrInvalidContentJSON) {
+	if errors.Is(err, ErrInvalidContentJSON) || errors.Is(err, ErrInvalidCover) {
 		response.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}

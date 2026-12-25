@@ -5,6 +5,7 @@ import (
 	"my-note-be/internal/database"
 	"my-note-be/internal/middleware"
 	"my-note-be/internal/modules/ai"
+	"my-note-be/internal/modules/collections"
 	"my-note-be/internal/modules/feedback"
 	"my-note-be/internal/modules/folders"
 	"my-note-be/internal/modules/labels"
@@ -51,6 +52,7 @@ func Run() {
 	labels.RegisterRoutes(protected, db)
 	todos.RegisterRoutes(protected, db)
 	links.RegisterRoutes(protected, db)
+	collections.RegisterRoutes(protected, db)
 	releases.RegisterRoutes(protected, db, cfg.AdminEmails)
 	uploads.RegisterRoutes(protected)
 	ai.RegisterRoutes(protected, db, ai.Config{

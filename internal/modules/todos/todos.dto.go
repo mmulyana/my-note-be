@@ -51,6 +51,8 @@ type TodoResponse struct {
 	Note       *NoteRef  `json:"note,omitempty"`
 	ChildCount int       `json:"childCount,omitempty"`
 	ChildDone  int       `json:"childDone,omitempty"`
+	GroupKey   string    `json:"groupKey,omitempty"`
+	GroupTotal int       `json:"groupTotal,omitempty"`
 }
 
 type DateGroup struct {

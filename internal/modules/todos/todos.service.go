@@ -154,8 +154,6 @@ func (s *Service) createStandalone(userID uuid.UUID, in TodoInput) (*Todo, error
 	return &t, nil
 }
 
-// buildTodoLi renders the taskItem <li> for a todo, matching the editor's
-// expected shape so the frontend can parse it back into a todo node.
 func buildTodoLi(id, text string, checked bool, deadline *string, priority Priority) string {
 	checkedAttr := "false"
 	inputCheckedAttr := ""
@@ -182,11 +180,6 @@ func buildTodoLi(id, text string, checked bool, deadline *string, priority Prior
 	)
 }
 
-// insertTodoLi places liHTML into content without touching anything else.
-// Priority:
-//  1. If lastTodoID is given and found, insert directly after that <li>.
-//  2. Else append into the last existing <ul data-type="taskList">.
-//  3. Else create a new <ul data-type="taskList"> at the end of content.
 func insertTodoLi(content string, lastTodoID *string, liHTML string) string {
 	if lastTodoID != nil && *lastTodoID != "" {
 		pattern := fmt.Sprintf(`<li[^>]*\sdata-id="%s"[^>]*>.*?</li>`, regexp.QuoteMeta(*lastTodoID))
@@ -440,7 +433,6 @@ func (s *Service) Remove(id string, userID uuid.UUID) error {
 	})
 }
 
-// removeTodoFromContent strips the todo's <li>. bool = found.
 func removeTodoFromContent(content, todoID string) (string, bool) {
 	pattern := fmt.Sprintf(`<li[^>]*\sdata-id="%s"[^>]*>.*?</li>`, regexp.QuoteMeta(todoID))
 	re := regexp.MustCompile(pattern)

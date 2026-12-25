@@ -29,13 +29,26 @@ func toFolderResponse(f *folders.Folder) *FolderResponse {
 	return &FolderResponse{ID: f.ID, Name: f.Name, Color: f.Color, Secret: f.Secret}
 }
 
+type CoverResponse struct {
+	Path      string `json:"path"`
+	ThumbPath string `json:"thumbPath"`
+	Position  int    `json:"position"`
+}
+
+func toCoverResponse(n Note) *CoverResponse {
+	if n.CoverPath == "" {
+		return nil
+	}
+	return &CoverResponse{Path: n.CoverPath, ThumbPath: n.CoverThumbPath, Position: n.CoverPosition}
+}
+
 type NoteListItemResponse struct {
 	ID          string          `json:"id"`
 	ParentID    *string         `json:"parentId"`
 	ChildCount  int             `json:"childCount"`
 	Title       string          `json:"title"`
 	Preview     string          `json:"preview"`
-	Cover       string          `json:"cover"`
+	Cover       *CoverResponse  `json:"cover"`
 	CoverStyle  string          `json:"coverStyle"`
 	TodoSummary TodoSummary     `json:"todoSummary"`
 	Todos       []TodoResponse  `json:"todos,omitempty"`
@@ -70,7 +83,7 @@ func ToListItemResponse(n Note) NoteListItemResponse {
 		ChildCount: n.ChildCount,
 		Title:      n.Title,
 		Preview:    n.Preview,
-		Cover:      n.Cover,
+		Cover:      toCoverResponse(n),
 		CoverStyle: n.CoverStyle,
 		TodoSummary: TodoSummary{
 			Total: n.TodoTotal,
@@ -117,6 +130,7 @@ type NoteDetailResponse struct {
 	Pinned         bool                   `json:"pinned"`
 	Secret         bool                   `json:"secret"`
 	Archived       bool                   `json:"archived"`
+	Cover          *CoverResponse         `json:"cover"`
 	CoverStyle     string                 `json:"coverStyle"`
 	CreatedAt      time.Time              `json:"createdAt"`
 	UpdatedAt      time.Time              `json:"updatedAt"`
@@ -167,6 +181,7 @@ func ToDetailResponse(n Note) NoteDetailResponse {
 		Pinned:         n.Pinned,
 		Secret:         n.Secret,
 		Archived:       n.Archived,
+		Cover:          toCoverResponse(n),
 		CoverStyle:     n.CoverStyle,
 		CreatedAt:      n.CreatedAt,
 		UpdatedAt:      n.UpdatedAt,

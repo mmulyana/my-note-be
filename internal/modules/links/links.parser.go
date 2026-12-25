@@ -7,7 +7,6 @@ import (
 	"golang.org/x/net/html"
 )
 
-// buildPreview jalan sekali: OpenGraph menang, lalu Twitter card, terakhir <title>/<meta description>
 func buildPreview(doc *html.Node, base *url.URL) *Preview {
 	var (
 		ogTitle, ogDesc, ogImage, ogSite string
@@ -104,7 +103,6 @@ func iconSizeRank(sizes, rel string) int {
 	if sizes == "any" {
 		return 512
 	}
-	// "32x32 16x16" angka pertama udah cukup buat ngurutin
 	if idx := strings.IndexByte(sizes, 'x'); idx > 0 {
 		n := 0
 		for _, r := range sizes[:idx] {
@@ -137,7 +135,6 @@ func textOf(n *html.Node) string {
 	return sb.String()
 }
 
-// resolve: ubah path aset relatif jadi URL absolut biar kebaca dari origin lain
 func resolve(base *url.URL, href string) string {
 	if href == "" {
 		return ""

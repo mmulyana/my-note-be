@@ -34,6 +34,7 @@ type SaveNoteInput struct {
 	Archived       *bool           `json:"archived"`
 	Secret         *bool           `json:"secret"`
 	CoverStyle     *string         `json:"coverStyle"`
+	Cover          json.RawMessage `json:"cover"`
 }
 
 type CountsResponse struct {
@@ -90,8 +91,6 @@ type LinkUpdate struct {
 type AttachmentDiff struct {
 	Added   []AttachmentInput `json:"added"`
 	Removed []string          `json:"removed"`
-	// note: cover kosong = nggak berubah, null = tanpa thumbnail, string = id attachment thumbnail
-	Cover json.RawMessage `json:"cover"`
 }
 
 type AttachmentInput struct {
@@ -114,12 +113,19 @@ type ParentNoteInput struct {
 	ParentID *string `json:"parentId"`
 }
 
-// FlagsNoteInput: flag-only update, so list actions do not have to resend the note content
 type FlagsNoteInput struct {
-	Pinned     *bool   `json:"pinned"`
-	Archived   *bool   `json:"archived"`
-	Secret     *bool   `json:"secret"`
-	CoverStyle *string `json:"coverStyle"`
+	Pinned     *bool           `json:"pinned"`
+	Archived   *bool           `json:"archived"`
+	Secret     *bool           `json:"secret"`
+	CoverStyle *string         `json:"coverStyle"`
+	Cover      json.RawMessage `json:"cover"`
+}
+
+// CoverInput dikirim di field cover: tidak ada = tidak berubah, null = hapus cover, objek = ganti
+type CoverInput struct {
+	Path      string `json:"path"`
+	ThumbPath string `json:"thumbPath"`
+	Position  int    `json:"position"`
 }
 
 type SetFolderInput struct {

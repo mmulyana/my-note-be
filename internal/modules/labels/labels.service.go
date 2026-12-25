@@ -74,7 +74,6 @@ func normalizeNames(names []string) []string {
 	return normalized
 }
 
-// note: returns nil label (no error) when not found
 func findByName(tx *gorm.DB, userID uuid.UUID, normalizedName string) (*Label, error) {
 	var matches []Label
 	err := tx.Where("user_id = ? AND lower(name) = ?", userID, normalizedName).
@@ -89,7 +88,6 @@ func findByName(tx *gorm.DB, userID uuid.UUID, normalizedName string) (*Label, e
 	return &matches[0], nil
 }
 
-// note: returns nil label (no error) when the name is invalid
 func findOrCreateByName(tx *gorm.DB, userID uuid.UUID, normalizedName string) (*Label, error) {
 	existing, err := findByName(tx, userID, normalizedName)
 	if err != nil || existing != nil {

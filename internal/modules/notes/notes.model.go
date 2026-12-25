@@ -36,7 +36,9 @@ type Note struct {
 	Pinned         bool            `gorm:"not null;default:false" json:"pinned"`
 	Secret         bool            `gorm:"not null;default:false" json:"secret"`
 	Position       float64         `gorm:"not null;default:0" json:"-"`
-	Cover          string          `gorm:"->;-:migration" json:"-"`
+	CoverPath      string          `gorm:"column:cover_path;not null;default:''" json:"-"`
+	CoverThumbPath string          `gorm:"column:cover_thumb_path;not null;default:''" json:"-"`
+	CoverPosition  int             `gorm:"column:cover_position;not null;default:50" json:"-"`
 	CoverStyle     string          `gorm:"column:cover_style;not null;default:'banner'" json:"-"`
 	ChildCount     int             `gorm:"->;-:migration" json:"-"`
 	CreatedAt      time.Time       `json:"createdAt"`
@@ -90,6 +92,5 @@ type Attachment struct {
 	Size      int64     `gorm:"not null;default:0" json:"size"`
 	Width     int       `gorm:"not null;default:0" json:"width"`
 	Height    int       `gorm:"not null;default:0" json:"height"`
-	IsCover   bool      `gorm:"column:is_cover;not null;default:false" json:"isCover"`
 	CreatedAt time.Time `json:"createdAt"`
 }

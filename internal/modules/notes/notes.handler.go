@@ -329,7 +329,7 @@ func respondLookupError(c *gin.Context, err error) {
 		response.Error(c, http.StatusConflict, err.Error())
 		return
 	}
-	if errors.Is(err, ErrInvalidContentJSON) {
+	if errors.Is(err, ErrInvalidContentJSON) || errors.Is(err, ErrInvalidCover) {
 		response.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}

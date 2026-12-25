@@ -47,10 +47,13 @@ func (s *Service) Create(userID uuid.UUID, in CreateTemplateInput) (*Template, e
 	}
 
 	t := Template{
-		UserID:     userID,
-		Name:       strings.TrimSpace(in.Name),
-		Content:    note.Content,
-		CoverStyle: note.CoverStyle,
+		UserID:         userID,
+		Name:           strings.TrimSpace(in.Name),
+		Content:        note.Content,
+		CoverStyle:     note.CoverStyle,
+		CoverPath:      note.CoverPath,
+		CoverThumbPath: note.CoverThumbPath,
+		CoverPosition:  note.CoverPosition,
 	}
 	if t.Name == "" {
 		t.Name = note.Title
@@ -96,12 +99,9 @@ func (s *Service) Create(userID uuid.UUID, in CreateTemplateInput) (*Template, e
 	for _, l := range links {
 		linkInputs = append(linkInputs, notes.LinkInput{ID: l.ID, URL: l.URL, Title: l.Title, Description: l.Description, Image: l.Image, Favicon: l.Favicon, SiteName: l.SiteName})
 	}
-	attInputs := make([]attachmentSnapshot, 0, len(atts))
+	attInputs := make([]notes.AttachmentInput, 0, len(atts))
 	for _, a := range atts {
-		attInputs = append(attInputs, attachmentSnapshot{
-			AttachmentInput: notes.AttachmentInput{ID: a.ID, Path: a.Path, ThumbPath: a.ThumbPath, Mime: a.Mime, Size: a.Size, Width: a.Width, Height: a.Height},
-			IsCover:         a.IsCover,
-		})
+		attInputs = append(attInputs, notes.AttachmentInput{ID: a.ID, Path: a.Path, ThumbPath: a.ThumbPath, Mime: a.Mime, Size: a.Size, Width: a.Width, Height: a.Height})
 	}
 
 	if t.Todos, err = json.Marshal(todos); err != nil {
@@ -133,7 +133,7 @@ func (s *Service) Use(userID, templateID uuid.UUID, in UseTemplateInput) (*notes
 	var todos []notes.TodoInput
 	var labelNames []string
 	var links []notes.LinkInput
-	var atts []attachmentSnapshot
+	var atts []notes.AttachmentInput
 	for raw, dst := range map[*json.RawMessage]any{&t.Todos: &todos, &t.Labels: &labelNames, &t.Links: &links, &t.Attachments: &atts} {
 		if err := json.Unmarshal(*raw, dst); err != nil {
 			return nil, err
@@ -164,11 +164,8 @@ func (s *Service) Use(userID, templateID uuid.UUID, in UseTemplateInput) (*notes
 	for _, a := range atts {
 		newID := uuid.NewString()
 		attIDs[a.ID] = newID
-		if a.IsCover {
-			create.AttachmentDiff.Cover = json.RawMessage(`"` + newID + `"`)
-		}
 		a.ID = newID
-		create.AttachmentDiff.Added = append(create.AttachmentDiff.Added, a.AttachmentInput)
+		create.AttachmentDiff.Added = append(create.AttachmentDiff.Added, a)
 	}
 
 	if len(t.ContentJSON) > 0 {
@@ -186,18 +183,18 @@ func (s *Service) Use(userID, templateID uuid.UUID, in UseTemplateInput) (*notes
 	if err != nil {
 		return nil, err
 	}
-	if t.CoverStyle != "" && t.CoverStyle != note.CoverStyle {
-		if err := s.db.Model(&notes.Note{}).Where("id = ?", note.ID).Update("cover_style", t.CoverStyle).Error; err != nil {
+	if t.CoverPath != "" || t.CoverStyle != note.CoverStyle {
+		if err := s.db.Model(&notes.Note{}).Where("id = ?", note.ID).Updates(map[string]any{
+			"cover_style":      t.CoverStyle,
+			"cover_path":       t.CoverPath,
+			"cover_thumb_path": t.CoverThumbPath,
+			"cover_position":   t.CoverPosition,
+		}).Error; err != nil {
 			return nil, err
 		}
 		return s.notes.FindOne(note.ID, userID)
 	}
 	return note, nil
-}
-
-type attachmentSnapshot struct {
-	notes.AttachmentInput
-	IsCover bool `json:"isCover"`
 }
 
 func remapDoc(n *prosemirror.Node, todoIDs, attIDs map[string]string) {

@@ -383,6 +383,9 @@ func (s *Service) Save(id string, userID uuid.UUID, in SaveNoteInput) (*Note, er
 		if in.CoverStyle != nil && validCoverStyles[*in.CoverStyle] {
 			noteUpdates["cover_style"] = *in.CoverStyle
 		}
+		if err := addCoverUpdates(noteUpdates, in.Cover); err != nil {
+			return err
+		}
 		if err := tx.Model(&Note{}).Where("id = ?", id).Updates(noteUpdates).Error; err != nil {
 			return err
 		}
@@ -597,11 +600,30 @@ var attachmentPathRe = regexp.MustCompile(`^/uploads/notes/[A-Za-z0-9_-]+\.(jpg|
 // note: full = gambar utuh + judul, banner = potongan + judul, overlay = judul di atas gambar
 var validCoverStyles = map[string]bool{"full": true, "banner": true, "overlay": true}
 
-const coverSQL = "COALESCE((SELECT a.thumb_path FROM attachments a WHERE a.note_id = notes.id AND a.is_cover LIMIT 1), '') AS cover"
+var ErrInvalidCover = errors.New("invalid cover")
+
+func addCoverUpdates(updates map[string]any, raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var in *CoverInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return ErrInvalidCover
+	}
+	if in == nil {
+		in = &CoverInput{Position: 50}
+	} else if !attachmentPathRe.MatchString(in.Path) || !attachmentPathRe.MatchString(in.ThumbPath) || in.Position < 0 || in.Position > 100 {
+		return ErrInvalidCover
+	}
+	updates["cover_path"] = in.Path
+	updates["cover_thumb_path"] = in.ThumbPath
+	updates["cover_position"] = in.Position
+	return nil
+}
 
 const childCountSQL = "(SELECT COUNT(*) FROM notes c WHERE c.parent_id = notes.id) AS child_count"
 
-const listColumns = "notes.id, notes.parent_id, notes.title, notes.preview, notes.folder_id, notes.pinned, notes.secret, notes.archived, notes.todo_total, notes.todo_done, notes.updated_at, notes.cover_style, " + coverSQL + ", " + childCountSQL
+const listColumns = "notes.id, notes.parent_id, notes.title, notes.preview, notes.folder_id, notes.pinned, notes.secret, notes.archived, notes.todo_total, notes.todo_done, notes.updated_at, notes.cover_style, notes.cover_path, notes.cover_thumb_path, notes.cover_position, " + childCountSQL
 
 func applyAttachmentDiff(tx *gorm.DB, noteID string, diff AttachmentDiff) error {
 	if len(diff.Removed) > 0 {
@@ -635,19 +657,7 @@ func applyAttachmentDiff(tx *gorm.DB, noteID string, diff AttachmentDiff) error 
 		}
 	}
 
-	if len(diff.Cover) == 0 {
-		return nil
-	}
-	if err := tx.Model(&Attachment{}).Where("note_id = ?", noteID).Update("is_cover", false).Error; err != nil {
-		return err
-	}
-	var coverID *string
-	if err := json.Unmarshal(diff.Cover, &coverID); err != nil || coverID == nil {
-		return nil
-	}
-	return tx.Model(&Attachment{}).
-		Where("id = ? AND note_id = ? AND thumb_path <> ''", *coverID, noteID).
-		Update("is_cover", true).Error
+	return nil
 }
 
 var linkColumns = map[string]string{
@@ -821,6 +831,9 @@ func (s *Service) SetFlags(id string, userID uuid.UUID, in FlagsNoteInput) error
 	}
 	if in.CoverStyle != nil && validCoverStyles[*in.CoverStyle] {
 		updates["cover_style"] = *in.CoverStyle
+	}
+	if err := addCoverUpdates(updates, in.Cover); err != nil {
+		return err
 	}
 	if len(updates) == 0 {
 		return ErrInvalidMove

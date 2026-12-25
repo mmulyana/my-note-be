@@ -7,16 +7,15 @@ import (
 )
 
 type Config struct {
-	DatabaseURL     string
-	Port            string
-	AllowedOrigins  []string
-	JWTSecret       string
-	RelayHubBaseURL string
-	RelayHubToken   string
-	OpenRouterKey   string
-	OpenRouterModel string
-	AIDailyTokens   int
-	// note: separate, smaller daily ai budget for guest accounts
+	DatabaseURL        string
+	Port               string
+	AllowedOrigins     []string
+	JWTSecret          string
+	RelayHubBaseURL    string
+	RelayHubToken      string
+	OpenRouterKey      string
+	OpenRouterModel    string
+	AIDailyTokens      int
 	AIGuestDailyTokens int
 	// note: allowlist of who can author release notes; unset means nobody can
 	AdminEmails []string

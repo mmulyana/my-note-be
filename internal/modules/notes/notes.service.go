@@ -124,7 +124,6 @@ func (s *Service) FindAll(userID uuid.UUID, labelID *uuid.UUID, folderID *uuid.U
 	if todoOrder != "" {
 		dataQ = dataQ.Order(todoOrder)
 	} else if lastID != "" {
-		// note: keyset from the last note the client holds; unknown lastID matches nothing
 		dataQ = dataQ.Where(
 			"(notes.position, notes.id) > (SELECT c.position, c.id FROM notes c WHERE c.id = ? AND c.user_id = ?)",
 			lastID, userID,
@@ -546,7 +545,6 @@ func syncLabels(tx *gorm.DB, noteID string, userID uuid.UUID, names []string) er
 	return nil
 }
 
-// applyLinkDiff nulis perubahan link di dalam transaksi note-nya, biar note dan link-nya nggak pernah beda isi
 func applyLinkDiff(tx *gorm.DB, noteID string, diff LinkDiff) error {
 	if len(diff.Removed) > 0 {
 		if err := tx.Where("id IN ? AND note_id = ?", diff.Removed, noteID).
@@ -810,7 +808,6 @@ func (s *Service) Move(id string, userID uuid.UUID, in MoveNoteInput) error {
 	return s.db.Exec("UPDATE notes SET position = ? WHERE id = ? AND user_id = ?", pos, id, userID).Error
 }
 
-// SetFlags updates only pinned/archived/secret; content, preview, folder and labels stay untouched.
 func (s *Service) SetFlags(id string, userID uuid.UUID, in FlagsNoteInput) error {
 	updates := map[string]any{}
 	if in.Pinned != nil {

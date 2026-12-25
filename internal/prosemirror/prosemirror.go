@@ -116,7 +116,6 @@ func (n *Node) SetTaskText(text string) {
 	n.Content = append([]*Node{{Type: "paragraph", Content: content}}, n.Content...)
 }
 
-// RemoveTask menghapus taskItem beserta child-nya dan mengembalikan semua id yang ikut terhapus.
 func (n *Node) RemoveTask(id string) []string {
 	loc := n.findTask(id)
 	if loc == nil {
@@ -159,7 +158,6 @@ func (n *Node) TaskIDs() []string {
 	return ids
 }
 
-// InsertTask meniru insertTodoLi versi HTML: setelah afterID, lalu ke taskList top-level terakhir, lalu taskList baru.
 func (n *Node) InsertTask(afterID string, item *Node) {
 	if afterID != "" {
 		if loc := n.findTask(afterID); loc != nil {
@@ -204,7 +202,6 @@ type TaskPlacement struct {
 	Position int
 }
 
-// TaskTree mengurutkan todo sesuai urutan dokumen; parent = taskItem terdekat di atasnya.
 func (n *Node) TaskTree() []TaskPlacement {
 	var out []TaskPlacement
 	var walk func(node *Node, parent *string)

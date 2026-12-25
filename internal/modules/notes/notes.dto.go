@@ -114,7 +114,6 @@ type ParentNoteInput struct {
 	ParentID *string `json:"parentId"`
 }
 
-// FlagsNoteInput: flag-only update, so list actions do not have to resend the note content
 type FlagsNoteInput struct {
 	Pinned     *bool   `json:"pinned"`
 	Archived   *bool   `json:"archived"`

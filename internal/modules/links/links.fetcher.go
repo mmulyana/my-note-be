@@ -109,7 +109,6 @@ func guardScheme(u *url.URL) error {
 	return nil
 }
 
-// fetchPreview nggak pernah gagal separo: halaman yang nggak kebaca tetap balik preview dari URL
 func fetchPreview(raw string) (*Preview, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -136,7 +135,6 @@ func fetchPreview(raw string) (*Preview, error) {
 	}
 	defer resp.Body.Close()
 
-	// URL final setelah redirect: acuan og:image relatif, sekaligus target link card
 	final := resp.Request.URL
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

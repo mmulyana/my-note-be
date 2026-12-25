@@ -112,8 +112,6 @@ func (s *Service) Remove(id uuid.UUID) error {
 	return nil
 }
 
-// Unread counts published entries the user has not opened the panel for. A
-// user who has never opened it has everything unread.
 func (s *Service) Unread(userID uuid.UUID) (int64, *time.Time, error) {
 	seenAt, err := s.seenAt(userID)
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrDuplicateName is returned when a folder name already exists for the user.
 var ErrDuplicateName = errors.New("folder already exists")
 
 type Service struct {
